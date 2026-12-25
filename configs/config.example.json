@@ -1,0 +1,49 @@
+{
+  "name": "primary-reality-ipv4",
+  "server": "203.0.113.10",
+  "server_port": 443,
+  "uuid": "REPLACE_WITH_USER_UUID",
+  "flow": "xtls-rprx-vision",
+  "sni": "www.microsoft.com",
+  "public_key": "REPLACE_WITH_REALITY_PUBLIC_KEY",
+  "short_id": "REPLACE_WITH_SHORT_ID",
+  "fingerprint": "chrome",
+  "local_address": "127.0.0.1",
+  "mixed_port": 7890,
+  "socks_port": 1080,
+  "allow_lan": false,
+  "enable_ipv6_inbound": true,
+  "mode": "rule",
+  "system_proxy": false,
+  "tun": false,
+  "dns_remote": "8.8.8.8:53",
+  "dns_direct": "223.5.5.5:53",
+  "servers": [
+    {
+      "name": "backup-reality-ipv6",
+      "server": "2001:db8::1",
+      "server_port": 443,
+      "uuid": "REPLACE_WITH_USER_UUID",
+      "flow": "xtls-rprx-vision",
+      "sni": "www.microsoft.com",
+      "public_key": "REPLACE_WITH_REALITY_PUBLIC_KEY",
+      "short_id": "REPLACE_WITH_SHORT_ID",
+      "fingerprint": "chrome"
+    }
+  ],
+  "rules": [
+    "DOMAIN-SUFFIX,ip138.com,DIRECT",
+    "DOMAIN-SUFFIX,qq.com,DIRECT",
+    "DOMAIN-SUFFIX,baidu.com,DIRECT",
+    "DOMAIN-SUFFIX,163.com,DIRECT",
+    "DOMAIN-SUFFIX,google.com,PROXY",
+    "DOMAIN-SUFFIX,googleapis.com,PROXY",
+    "DOMAIN-SUFFIX,gstatic.com,PROXY",
+    "DOMAIN-SUFFIX,antigravity.google,PROXY",
+    "DOMAIN-SUFFIX,cn,DIRECT",
+    "IP-CIDR,192.168.0.0/16,DIRECT",
+    "IP-CIDR,10.0.0.0/8,DIRECT",
+    "IP-CIDR,172.16.0.0/12,DIRECT",
+    "FINAL,PROXY"
+  ]
+}

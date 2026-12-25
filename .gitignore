@@ -1,0 +1,5 @@
+bin/
+config.json
+*.log
+.DS_Store
+macos_*_backup.json
