@@ -39,6 +39,12 @@ func NewFakeDNS(r *router.Router, directDNS string, directDialer *net.Dialer) *F
 	}
 }
 
+func (f *FakeDNS) SetDirectDialer(d *net.Dialer) {
+	f.mu.Lock()
+	f.directDialer = d
+	f.mu.Unlock()
+}
+
 func (f *FakeDNS) IsFakeIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	if !ip.Is4() {
@@ -124,7 +130,10 @@ func (f *FakeDNS) HandleDNSQuery(ctx context.Context, query []byte) []byte {
 }
 
 func (f *FakeDNS) forwardDirectDNS(ctx context.Context, query []byte) []byte {
-	c, err := f.directDialer.DialContext(ctx, "udp", f.directDNS)
+	f.mu.RLock()
+	dialer := f.directDialer
+	f.mu.RUnlock()
+	c, err := dialer.DialContext(ctx, "udp", f.directDNS)
 	if err != nil {
 		return buildDNSEmptyResponse(query)
 	}

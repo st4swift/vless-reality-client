@@ -50,21 +50,22 @@ type dnsBackup struct {
 }
 
 type Manager struct {
-	mu           sync.Mutex
-	active       bool
-	ifName       string
-	fd           int
-	physRoute    macos.DefaultRoute
-	bypassHosts  []string
-	dnsBackup    string
-	fakeDNS      *FakeDNS
-	netStack     *stack.Stack
-	linkEP       *channel.Endpoint
-	cancel       context.CancelFunc
-	dialer       inbound.OutboundDialer
-	router       *router.Router
-	directDNS    string
-	stateDir     string
+	mu          sync.Mutex
+	active      bool
+	ifName      string
+	fd          int
+	physRoute   macos.DefaultRoute
+	serverIPs   []string
+	bypassHosts []string
+	dnsBackup   string
+	fakeDNS     *FakeDNS
+	netStack    *stack.Stack
+	linkEP      *channel.Endpoint
+	cancel      context.CancelFunc
+	dialer      inbound.OutboundDialer
+	router      *router.Router
+	directDNS   string
+	stateDir    string
 }
 
 func NewManager(stateDir string, r *router.Router, dialer inbound.OutboundDialer, directDNS string) *Manager {
@@ -137,8 +138,10 @@ func (m *Manager) Start(parentCtx context.Context, serverIPs []string) error {
 	m.netStack = s
 	m.linkEP = ep
 
+	m.serverIPs = append([]string(nil), serverIPs...)
+
 	// Configure utun interface, bypass routes, split default routes, and DNS
-	if err := m.configureRoutesAndDNS(serverIPs); err != nil {
+	if err := m.configureRoutesAndDNS(m.serverIPs); err != nil {
 		s.Close()
 		_ = unix.Close(fd)
 		return err
@@ -159,6 +162,7 @@ func (m *Manager) Start(parentCtx context.Context, serverIPs []string) error {
 func (m *Manager) UpdateBypassHosts(serverIPs []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.serverIPs = append(m.serverIPs, serverIPs...)
 	if !m.active || m.physRoute.Gateway == "" {
 		return
 	}
@@ -514,25 +518,149 @@ func (m *Manager) pumpStackToUTUN(ctx context.Context, fd int, ep *channel.Endpo
 	}
 }
 
-// sleepWakeWatchdog detects macOS sleep/wake clock jumps and repairs TUN routes & DNS automatically.
+// sleepWakeWatchdog detects macOS sleep/wake (using wall clock, since monotonic clock
+// pauses during macOS sleep) and also periodically checks for Wi-Fi reconnect / DHCP
+// route drift, automatically re-detecting the physical interface and repairing TUN routes & DNS.
 func (m *Manager) sleepWakeWatchdog(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
-	last := time.Now()
+	lastWall := time.Now().Round(0)
+	tickCount := 0
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			if now.Sub(last) > 15*time.Second {
-				log.Printf("[tun] detected sleep/wake jump (%v), repairing TUN network state...", now.Sub(last).Round(time.Second))
-				m.mu.Lock()
-				if m.active {
-					_ = m.configureRoutesAndDNS(m.bypassHosts)
+			nowWall := now.Round(0)
+			wallDelta := nowWall.Sub(lastWall)
+			lastWall = nowWall
+			tickCount++
+
+			if wallDelta > 15*time.Second {
+				log.Printf("[tun] detected macOS sleep/wake (%v), waiting for Wi-Fi and repairing TUN...", wallDelta.Round(time.Second))
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
 				}
-				m.mu.Unlock()
+				m.repairNetwork(ctx, "sleep/wake")
+
+				// Second verification pass after 5s in case configd/DHCP finishes late after wake
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Second):
+				}
+				if !m.isNetworkHealthy() {
+					m.repairNetwork(ctx, "post-wake-verify")
+				}
+				lastWall = time.Now().Round(0)
+				continue
 			}
-			last = now
+
+			// Every 15s, verify TUN routes, -ifscope default route, and physical gateway
+			if tickCount%3 == 0 && !m.isNetworkHealthy() {
+				m.repairNetwork(ctx, "route-drift")
+				lastWall = time.Now().Round(0)
+			}
+		}
+	}
+}
+
+func (m *Manager) isNetworkHealthy() bool {
+	m.mu.Lock()
+	active := m.active
+	ifName := m.ifName
+	phys := m.physRoute
+	m.mu.Unlock()
+	if !active {
+		return true
+	}
+
+	// 1. Verify current physical default route still matches cached interface & gateway
+	cur, err := macos.GetDefaultRoute()
+	if err != nil || strings.HasPrefix(cur.Interface, "utun") {
+		return false
+	}
+	if cur.Interface != phys.Interface || cur.Gateway != phys.Gateway || cur.IfIndex != phys.IfIndex {
+		return false
+	}
+
+	// 2. Verify TUN split route (0/1) still directs public traffic into utun
+	out, err := exec.Command("route", "-n", "get", "1.1.1.1").Output()
+	if err != nil || !strings.Contains(string(out), "interface: "+ifName) {
+		return false
+	}
+
+	// 3. Verify physical NIC -ifscope default route still exists for DIRECT / IP_BOUND_IF traffic
+	if phys.Interface != "" && phys.Gateway != "" {
+		ifOut, err := exec.Command("route", "-n", "get", "-ifscope", phys.Interface, "default").Output()
+		if err != nil || !strings.Contains(string(ifOut), "gateway: "+phys.Gateway) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Manager) repairNetwork(ctx context.Context, reason string) {
+	dr, ok := waitForPhysicalDefaultRoute(ctx, 20*time.Second)
+	if !ok {
+		log.Printf("[tun] repair (%s): physical default route not ready yet", reason)
+		return
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.active {
+		return
+	}
+
+	// Clean up stale -ifscope / host bypass routes if physical NIC or gateway changed
+	if m.physRoute.Interface != dr.Interface || m.physRoute.Gateway != dr.Gateway {
+		if m.physRoute.Interface != "" && m.physRoute.Gateway != "" {
+			_ = exec.Command("route", "-n", "delete", "-ifscope", m.physRoute.Interface, "default", m.physRoute.Gateway).Run()
+		}
+		for _, h := range m.bypassHosts {
+			_ = exec.Command("route", "-n", "delete", "-host", h).Run()
+		}
+		m.physRoute = dr
+		if m.fakeDNS != nil {
+			m.fakeDNS.SetDirectDialer(&net.Dialer{
+				Timeout: 5 * time.Second,
+				Control: macos.BoundInterfaceControl(dr.IfIndex),
+			})
+		}
+	} else if m.physRoute.IfIndex != dr.IfIndex {
+		m.physRoute = dr
+		if m.fakeDNS != nil {
+			m.fakeDNS.SetDirectDialer(&net.Dialer{
+				Timeout: 5 * time.Second,
+				Control: macos.BoundInterfaceControl(dr.IfIndex),
+			})
+		}
+	}
+
+	if err := m.configureRoutesAndDNS(m.serverIPs); err != nil {
+		log.Printf("[tun] repair (%s) failed: %v", reason, err)
+		return
+	}
+	log.Printf("[tun] repaired TUN network state (reason=%s, phys=%s gw=%s)", reason, dr.Interface, dr.Gateway)
+}
+
+func waitForPhysicalDefaultRoute(ctx context.Context, maxWait time.Duration) (macos.DefaultRoute, bool) {
+	deadline := time.Now().Add(maxWait)
+	for {
+		if dr, err := macos.GetDefaultRoute(); err == nil && dr.Interface != "" && dr.Gateway != "" && !strings.HasPrefix(dr.Interface, "utun") {
+			return dr, true
+		}
+		if time.Now().After(deadline) {
+			return macos.DefaultRoute{}, false
+		}
+		select {
+		case <-ctx.Done():
+			return macos.DefaultRoute{}, false
+		case <-time.After(1 * time.Second):
 		}
 	}
 }
