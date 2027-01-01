@@ -1,6 +1,6 @@
 # vless-mac — VLESS + REALITY + Vision CLI Client for macOS
 
-**English** | [中文文档 (README.cn.md)](README.cn.md)
+**English** | [中文文档 (README.cn.md)](README.cn.md) | **Version:** `2.1.7`
 
 A lightweight, pure-Go (`CGO_ENABLED=0`) command-line **VLESS + REALITY + XTLS-RPRX-Vision** client for macOS, modeled after the CLI ergonomics and macOS system integration of `shadowsocks-client` for macOS.
 
@@ -8,7 +8,7 @@ A lightweight, pure-Go (`CGO_ENABLED=0`) command-line **VLESS + REALITY + XTLS-R
 
 - **VLESS v0 + REALITY + Vision**:
   - `uTLS` (`HelloChrome_Auto`) fingerprint with `X25519MLKEM768` + `X25519` key share compatible with Xray-core v26.9.8+ and `xtls/reality`.
-  - REALITY `SessionId` AEAD sealing and Ed25519 HMAC-SHA512 certificate verification.
+  - REALITY `SessionId` AEAD sealing, Ed25519 HMAC-SHA512 certificate verification, and optional **FIPS 204 ML-DSA-65** post-quantum certificate verification (`mldsa65_verify` / `&pqv=...` URI param, using Go 1.27+ stdlib `crypto/mldsa`).
   - Client-side `xtls-rprx-vision` padding/unpadding, inner TLS 1.3 record sniffing, and raw TCP direct handoff (`conn` buffer draining compatible with Go 1.27+).
 - **Local Inbounds**:
   - **Mixed port** (default `127.0.0.1:7890`): auto-detects SOCKS5, HTTP proxy, HTTPS `CONNECT`, and serves dynamic `/proxy.pac`.
@@ -24,7 +24,7 @@ A lightweight, pure-Go (`CGO_ENABLED=0`) command-line **VLESS + REALITY + XTLS-R
   - Embedded Fake-IP DNS server (`198.18.0.2:53`) mapping proxied domains to `198.18.0.0/15`, returning empty `NOERROR` for `AAAA`/`SVCB`/`HTTPS` on proxied domains (preventing domestic DNS leaks and IPv6/QUIC bypass), and recording real IPv4s for `DIRECT` domains.
   - Unified Fake-IP reverse lookup across both `utun` and local Mixed/SOCKS5 inbounds, plus automatic `mDNSResponder` DNS cache flush on TUN start/stop.
   - Rejects proxied QUIC (UDP 443) in TUN mode so browsers and native apps (Chrome, Safari, Gemini App) immediately fall back to HTTP/2 over TCP + Vision.
-  - Physical outbound interface binding (`IP_BOUND_IF` / `IPV6_BOUND_IF`), interface-scoped (`-ifscope`) default route on the physical NIC for `DIRECT` traffic, dedicated direct DNS resolver, server-IP bypass routes, DNS backup/restore, and sleep/wake route watchdog.
+  - Physical outbound interface binding (`IP_BOUND_IF` / `IPV6_BOUND_IF`), interface-scoped (`-ifscope`) default route on the physical NIC for `DIRECT` traffic, dedicated direct DNS resolver, server-IP bypass routes, DNS backup/restore, and wall-clock sleep/wake self-healing + periodic route-drift watchdog.
 - **Daemon & Control CLI**:
   - Unix domain socket (`control.sock`, auto-chowned to `SUDO_UID`/`SUDO_GID`, and `SUDO_USER` home directory auto-detected for `--state-dir`).
   - Full command set: `run`, `start`, `stop`, `status`, `node`, `mode`, `proxy`, `tun`, `launch`, `import`, `test`, `service`.
@@ -78,7 +78,7 @@ make                 # Native macOS build -> bin/vless-mac
 ./bin/vless-mac import 'vless://<UUID>@<HOST>:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=<PUBLIC_KEY>&sid=<SHORT_ID>&type=tcp#MyServer'
 ```
 
-By default, `import` writes (or appends a node to) `./config.json` with `0600` permissions (pass `-c ~/.vless-mac/config.json` to write to another path).
+By default, `import` writes (or appends a node to) `./config.json` with `0600` permissions (pass `-c ~/.vless-mac/config.json` to write to another path). If the URI includes `&pqv=<MLDSA65_VERIFY>`, `mldsa65_verify` is populated automatically for post-quantum certificate verification (omitting it remains fully backward-compatible).
 
 ### 2. Run in System Proxy mode (no `sudo` required)
 
@@ -127,6 +127,7 @@ sudo ./bin/vless-mac start --tun --system-proxy --mode rule
 | `vless-mac launch <App> [--restart] [--new] [--system-proxy]` | Launch a macOS app with proxy env vars (and Chromium flags if applicable) |
 | `vless-mac test [url]` | Test end-to-end connectivity through local mixed proxy |
 | `vless-mac service <install\|uninstall>` | Install or remove user LaunchAgent (`~/Library/LaunchAgents`) |
+| `vless-mac --version` | Show client version (`2.1.7`) |
 
 ### Common Flags (`run` / `start`)
 

@@ -8,6 +8,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
@@ -36,11 +37,12 @@ func DialREALITY(ctx context.Context, rawConn net.Conn, node config.ParsedNode) 
 
 	var authKey []byte
 	var verified bool
+	var uConn *utls.UConn
 
 	uCfg := &utls.Config{
-		ServerName:             node.Raw.SNI,
-		InsecureSkipVerify:     true,
-		SessionTicketsDisabled: true,
+		ServerName:                  node.Raw.SNI,
+		InsecureSkipVerify:          true,
+		SessionTicketsDisabled:      true,
 		DynamicRecordSizingDisabled: true,
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
@@ -54,6 +56,18 @@ func DialREALITY(ctx context.Context, rawConn net.Conn, node config.ParsedNode) 
 				h := hmac.New(sha512.New, authKey)
 				h.Write(pub)
 				if bytes.Equal(h.Sum(nil), cert.Signature) {
+					if len(node.MLDSA65Verify) > 0 {
+						if len(cert.Extensions) > 0 && uConn != nil {
+							h.Write(uConn.HandshakeState.Hello.Raw)
+							h.Write(uConn.HandshakeState.ServerHello.Raw)
+							verifyKey, err := mldsa.NewPublicKey(mldsa.MLDSA65(), node.MLDSA65Verify)
+							if err == nil && mldsa.Verify(verifyKey, h.Sum(nil), cert.Extensions[0].Value, nil) == nil {
+								verified = true
+								return nil
+							}
+						}
+						return errors.New("REALITY: ML-DSA-65 certificate verification failed")
+					}
 					verified = true
 					return nil
 				}
@@ -63,7 +77,7 @@ func DialREALITY(ctx context.Context, rawConn net.Conn, node config.ParsedNode) 
 	}
 
 	helloID := selectFingerprint(node.Raw.Fingerprint)
-	uConn := utls.UClient(rawConn, uCfg, helloID)
+	uConn = utls.UClient(rawConn, uCfg, helloID)
 
 	if err := uConn.BuildHandshakeState(); err != nil {
 		return nil, fmt.Errorf("REALITY: build handshake state: %w", err)

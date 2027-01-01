@@ -7,6 +7,7 @@
   "sni": "www.microsoft.com",
   "public_key": "REPLACE_WITH_REALITY_PUBLIC_KEY",
   "short_id": "REPLACE_WITH_SHORT_ID",
+  "mldsa65_verify": "",
   "fingerprint": "chrome",
   "local_address": "127.0.0.1",
   "mixed_port": 7890,
@@ -28,6 +29,7 @@
       "sni": "www.microsoft.com",
       "public_key": "REPLACE_WITH_REALITY_PUBLIC_KEY",
       "short_id": "REPLACE_WITH_SHORT_ID",
+      "mldsa65_verify": "",
       "fingerprint": "chrome"
     }
   ],

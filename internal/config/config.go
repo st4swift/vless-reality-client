@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -15,36 +16,39 @@ import (
 )
 
 type ServerNode struct {
-	Name        string `json:"name"`
-	Server      string `json:"server"`
-	ServerPort  int    `json:"server_port"`
-	UUID        string `json:"uuid"`
-	Flow        string `json:"flow,omitempty"`
-	SNI         string `json:"sni"`
-	PublicKey   string `json:"public_key"`
-	ShortID     string `json:"short_id,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
+	Name          string `json:"name"`
+	Server        string `json:"server"`
+	ServerPort    int    `json:"server_port"`
+	UUID          string `json:"uuid"`
+	Flow          string `json:"flow,omitempty"`
+	SNI           string `json:"sni"`
+	PublicKey     string `json:"public_key"`
+	ShortID       string `json:"short_id,omitempty"`
+	MLDSA65Verify string `json:"mldsa65_verify,omitempty"`
+	Fingerprint   string `json:"fingerprint,omitempty"`
 }
 
 type ParsedNode struct {
-	Raw        ServerNode
-	UUIDBytes  [16]byte
-	PubKey     []byte
-	ShortID    [8]byte
-	ShortIDLen int
+	Raw           ServerNode
+	UUIDBytes     [16]byte
+	PubKey        []byte
+	MLDSA65Verify []byte
+	ShortID       [8]byte
+	ShortIDLen    int
 }
 
 type Config struct {
 	// Primary server fields (compatible with ss2022 flat top-level + servers[] layout)
-	Name        string `json:"name,omitempty"`
-	Server      string `json:"server,omitempty"`
-	ServerPort  int    `json:"server_port,omitempty"`
-	UUID        string `json:"uuid,omitempty"`
-	Flow        string `json:"flow,omitempty"`
-	SNI         string `json:"sni,omitempty"`
-	PublicKey   string `json:"public_key,omitempty"`
-	ShortID     string `json:"short_id,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
+	Name          string `json:"name,omitempty"`
+	Server        string `json:"server,omitempty"`
+	ServerPort    int    `json:"server_port,omitempty"`
+	UUID          string `json:"uuid,omitempty"`
+	Flow          string `json:"flow,omitempty"`
+	SNI           string `json:"sni,omitempty"`
+	PublicKey     string `json:"public_key,omitempty"`
+	ShortID       string `json:"short_id,omitempty"`
+	MLDSA65Verify string `json:"mldsa65_verify,omitempty"`
+	Fingerprint   string `json:"fingerprint,omitempty"`
 
 	// Local inbound & routing settings
 	LocalAddress      string       `json:"local_address,omitempty"`
@@ -131,15 +135,16 @@ func (c *Config) AllNodes() ([]ParsedNode, error) {
 			name = "primary"
 		}
 		rawNodes = append(rawNodes, ServerNode{
-			Name:        name,
-			Server:      c.Server,
-			ServerPort:  c.ServerPort,
-			UUID:        c.UUID,
-			Flow:        c.Flow,
-			SNI:         c.SNI,
-			PublicKey:   c.PublicKey,
-			ShortID:     c.ShortID,
-			Fingerprint: c.Fingerprint,
+			Name:          name,
+			Server:        c.Server,
+			ServerPort:    c.ServerPort,
+			UUID:          c.UUID,
+			Flow:          c.Flow,
+			SNI:           c.SNI,
+			PublicKey:     c.PublicKey,
+			ShortID:       c.ShortID,
+			MLDSA65Verify: c.MLDSA65Verify,
+			Fingerprint:   c.Fingerprint,
 		})
 	}
 	rawNodes = append(rawNodes, c.Servers...)
@@ -203,10 +208,21 @@ func ParseNode(n ServerNode) (ParsedNode, error) {
 		copy(pn.ShortID[:], b)
 		pn.ShortIDLen = len(b)
 	}
+
+	if strings.TrimSpace(n.MLDSA65Verify) != "" {
+		mb, err := DecodeBase64Any(n.MLDSA65Verify)
+		if err != nil {
+			return pn, fmt.Errorf("invalid mldsa65_verify: %w", err)
+		}
+		if _, err := mldsa.NewPublicKey(mldsa.MLDSA65(), mb); err != nil {
+			return pn, fmt.Errorf("invalid mldsa65_verify public key: %w", err)
+		}
+		pn.MLDSA65Verify = mb
+	}
 	return pn, nil
 }
 
-// ParseVLESSURI parses standard vless://UUID@host:port?security=reality&sni=...&pbk=...&sid=...&flow=xtls-rprx-vision#Tag
+// ParseVLESSURI parses standard vless://UUID@host:port?security=reality&sni=...&pbk=...&sid=...&pqv=...&flow=xtls-rprx-vision#Tag
 func ParseVLESSURI(rawURI string) (ServerNode, error) {
 	var node ServerNode
 	u, err := url.Parse(strings.TrimSpace(rawURI))
@@ -252,15 +268,16 @@ func ParseVLESSURI(rawURI string) (ServerNode, error) {
 	}
 
 	node = ServerNode{
-		Name:        name,
-		Server:      host,
-		ServerPort:  port,
-		UUID:        uuid,
-		Flow:        q.Get("flow"),
-		SNI:         sni,
-		PublicKey:   pbk,
-		ShortID:     q.Get("sid"),
-		Fingerprint: fp,
+		Name:          name,
+		Server:        host,
+		ServerPort:    port,
+		UUID:          uuid,
+		Flow:          q.Get("flow"),
+		SNI:           sni,
+		PublicKey:     pbk,
+		ShortID:       q.Get("sid"),
+		MLDSA65Verify: q.Get("pqv"),
+		Fingerprint:   fp,
 	}
 	if _, err := ParseNode(node); err != nil {
 		return node, err
@@ -287,11 +304,19 @@ func ParseUUID(s string) ([16]byte, error) {
 }
 
 func DecodeBase64Key(s string) ([]byte, error) {
+	b, err := DecodeBase64Any(s)
+	if err == nil && len(b) == 32 {
+		return b, nil
+	}
+	return nil, errors.New("expected 32-byte base64url/base64 key")
+}
+
+func DecodeBase64Any(s string) ([]byte, error) {
 	s = strings.TrimSpace(s)
 	for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.URLEncoding, base64.StdEncoding, base64.RawStdEncoding} {
-		if b, err := enc.DecodeString(s); err == nil && len(b) == 32 {
+		if b, err := enc.DecodeString(s); err == nil {
 			return b, nil
 		}
 	}
-	return nil, errors.New("expected 32-byte base64url/base64 key")
+	return nil, errors.New("invalid base64url/base64 encoding")
 }

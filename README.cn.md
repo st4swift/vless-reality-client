@@ -1,6 +1,6 @@
 # vless-mac — macOS 命令行 VLESS + REALITY + Vision 客户端
 
-[English](README.md) | **中文文档**
+[English](README.md) | **中文文档** | **版本：** `2.1.7`
 
 基于纯 Go（`CGO_ENABLED=0`）编写的 macOS 命令行 **VLESS + REALITY + XTLS-RPRX-Vision** 客户端，对标 `shadowsocks-client` for macOS 的命令行交互体验与系统级网络集成（支持系统代理、PAC、Transparent TUN + Fake-IP DNS、后台守护进程与热切换）。
 
@@ -8,7 +8,7 @@
 
 - **VLESS v0 + REALITY + Vision 协议栈**：
   - 使用 `uTLS`（`HelloChrome_Auto`）构造 TLS 指纹，原生支持 `X25519MLKEM768` + `X25519` 密钥交换，完整兼容 Xray-core v26.9.8+ 与 `xtls/reality` 服务端。
-  - 完整实现 REALITY `SessionId` AEAD 封装与 Ed25519 HMAC-SHA512 服务端证书校验。
+  - 完整实现 REALITY `SessionId` AEAD 封装、Ed25519 HMAC-SHA512 服务端证书校验，以及可选 **FIPS 204 ML-DSA-65** 后量子证书验签（支持 `mldsa65_verify` 配置与 `vless://` 中的 `&pqv=...` 参数，基于 Go 1.27+ 标准库 `crypto/mldsa`）。
   - 客户端 `xtls-rprx-vision` 流控状态机（填充/解填充、内层 TLS 1.3 嗅探、直通 raw TCP 切换，并兼容 Go 1.27+ 的 `rawInput` 内存布局）。
 - **本地双入口代理**：
   - **Mixed 混合端口**（默认 `127.0.0.1:7890`）：自动识别 SOCKS5、HTTP 代理、HTTPS `CONNECT`，并内置动态 `/proxy.pac` 服务。
@@ -24,7 +24,7 @@
   - 内置 Fake-IP DNS（系统 DNS 指向对端 `198.18.0.2:53`）：代理域名分配 `198.18.0.0/15` 且对 `AAAA`/`SVCB`/`HTTPS` 返回空 `NOERROR` 防止 DNS 泄露与 IPv6/QUIC 旁路；`DIRECT` 域名直连解析并记录真实 IPv4 映射。
   - `utun` 与本地 Mixed/SOCKS5 入口统一共享 Fake-IP 反查还原真实域名，并在 TUN 启停时自动刷新 macOS `mDNSResponder` 缓存。
   - 对代理目标自动拒绝 UDP 443（QUIC），让 Chrome、Safari、Gemini App 等毫秒级回退到更稳定的 HTTP/2 over TCP + Vision。
-  - 出站连接自动绑定物理网卡（`IP_BOUND_IF` / `IPV6_BOUND_IF`）并在物理网卡添加 `-ifscope` 默认路由，配合独立 `DIRECT` DNS 解析器，确保国内直连不环路；内置休眠唤醒路由/DNS 守护。
+  - 出站连接自动绑定物理网卡（`IP_BOUND_IF` / `IPV6_BOUND_IF`）并在物理网卡添加 `-ifscope` 默认路由，配合独立 `DIRECT` DNS 解析器，确保国内直连不环路；内置基于墙上时钟的休眠唤醒自愈与路由漂移定时巡检。
 - **守护进程与 Unix Socket 控制面**：
   - 即使以 `sudo` 启动 TUN，也会自动识别 `SUDO_USER` 的 `~/.vless-mac` 目录并将 `control.sock` 属主改回当前用户，后续 `status` / `mode` / `node` / `stop` 均无需 `sudo`。
 
@@ -79,7 +79,7 @@ make                 # 本机原生编译 -> bin/vless-mac
 ./bin/vless-mac import 'vless://<UUID>@<VPS_IP>:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=<PUBLIC_KEY>&sid=<SHORT_ID>&type=tcp#MyServer'
 ```
 
-默认写入当前目录的 `./config.json`（权限 `0600`），如需写入指定路径可加 `-c ~/.vless-mac/config.json`；如文件已存在则追加节点。
+默认写入当前目录的 `./config.json`（权限 `0600`），如需写入指定路径可加 `-c ~/.vless-mac/config.json`；如文件已存在则追加节点。若链接带有可选的 `&pqv=<MLDSA65_VERIFY>` 参数，会自动写入 `mldsa65_verify` 启用后量子验签（不带则向后兼容）。
 
 ### 2. 系统代理模式（无需 `sudo`）
 
@@ -128,6 +128,7 @@ sudo ./bin/vless-mac start --tun --system-proxy --mode rule
 | `vless-mac launch <App> [--restart] [--new] [--system-proxy]` | 注入代理环境变量启动指定 macOS 应用（Chromium 系自动附加代理参数） |
 | `vless-mac test [url]` | 通过本地混合代理测试端到端连通性与延迟 |
 | `vless-mac service <install\|uninstall>` | 安装或卸载用户级 LaunchAgent 开机自启 |
+| `vless-mac --version` | 查看客户端版本号（`2.1.7`） |
 
 ### 常用启动参数（`run` / `start`）
 
