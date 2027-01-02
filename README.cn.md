@@ -1,6 +1,6 @@
 # vless-mac — macOS 命令行 VLESS + REALITY + Vision 客户端
 
-[English](README.md) | **中文文档** | **版本：** `2.1.7`
+[English](README.md) | **中文文档** | **版本：** `2.2.7`
 
 基于纯 Go（`CGO_ENABLED=0`）编写的 macOS 命令行 **VLESS + REALITY + XTLS-RPRX-Vision** 客户端，对标 `shadowsocks-client` for macOS 的命令行交互体验与系统级网络集成（支持系统代理、PAC、Transparent TUN + Fake-IP DNS、后台守护进程与热切换）。
 
@@ -65,6 +65,7 @@ vless-reality-client/
 ```bash
 cd /Users/st/Downloads/GWF/vless-reality-client
 make                 # 本机原生编译 -> bin/vless-mac
+make install         # 编译并安装到 ~/.local/bin/vless-mac
 # make build-arm64   # Apple Silicon (darwin/arm64) -> bin/vless-mac
 # make build-amd64   # Intel Mac (darwin/amd64)     -> bin/vless-mac-amd64
 ```
@@ -128,7 +129,7 @@ sudo ./bin/vless-mac start --tun --system-proxy --mode rule
 | `vless-mac launch <App> [--restart] [--new] [--system-proxy]` | 注入代理环境变量启动指定 macOS 应用（Chromium 系自动附加代理参数） |
 | `vless-mac test [url]` | 通过本地混合代理测试端到端连通性与延迟 |
 | `vless-mac service <install\|uninstall>` | 安装或卸载用户级 LaunchAgent 开机自启 |
-| `vless-mac --version` | 查看客户端版本号（`2.1.7`） |
+| `vless-mac --version` | 查看客户端版本号（`2.2.7`） |
 
 ### 常用启动参数（`run` / `start`）
 

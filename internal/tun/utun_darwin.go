@@ -41,7 +41,7 @@ const (
 	utunOptIfname   = 2
 	tunLocalIP      = "198.18.0.1"
 	tunPeerIP       = "198.18.0.2"
-	tunMTU          = 1380
+	tunMTU          = 1500
 	nicID           = tcpip.NICID(1)
 )
 
@@ -341,7 +341,19 @@ func (m *Manager) initNetstack(ctx context.Context) (*stack.Stack, *channel.Endp
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
 
-	ep := channel.New(512, tunMTU, "")
+	// Tune gVisor TCP for high-BDP 4K streaming (YouTube/Netflix/Apple TV) & large GitHub transfers
+	sackEnabled := tcpip.TCPSACKEnabled(true)
+	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &sackEnabled)
+	modRecv := tcpip.TCPModerateReceiveBufferOption(true)
+	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &modRecv)
+	cc := tcpip.CongestionControlOption("cubic")
+	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &cc)
+	recvBuf := tcpip.TCPReceiveBufferSizeRangeOption{Min: 4096, Default: 512 * 1024, Max: 4 * 1024 * 1024}
+	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &recvBuf)
+	sendBuf := tcpip.TCPSendBufferSizeRangeOption{Min: 4096, Default: 512 * 1024, Max: 4 * 1024 * 1024}
+	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &sendBuf)
+
+	ep := channel.New(2048, tunMTU, "")
 	if err := s.CreateNIC(nicID, ep); err != nil {
 		return nil, nil, fmt.Errorf("gvisor CreateNIC: %v", err)
 	}
@@ -349,8 +361,8 @@ func (m *Manager) initNetstack(ctx context.Context) (*stack.Stack, *channel.Endp
 	_ = s.SetSpoofing(nicID, true)
 	s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: nicID}})
 
-	// TCP forwarder
-	tcpFwd := tcp.NewForwarder(s, 0, 2048, func(r *tcp.ForwarderRequest) {
+	// TCP forwarder with 1 MiB initial receive window
+	tcpFwd := tcp.NewForwarder(s, 1<<20, 2048, func(r *tcp.ForwarderRequest) {
 		id := r.ID()
 		var wq waiter.Queue
 		tep, err := r.CreateEndpoint(&wq)
@@ -359,6 +371,7 @@ func (m *Manager) initNetstack(ctx context.Context) (*stack.Stack, *channel.Endp
 			return
 		}
 		r.Complete(false)
+		tep.SocketOptions().SetKeepAlive(true)
 		clientConn := gonet.NewTCPConn(&wq, tep)
 
 		go func() {
@@ -501,7 +514,8 @@ func (m *Manager) pumpUTUNToStack(ctx context.Context, fd int, ep *channel.Endpo
 }
 
 func (m *Manager) pumpStackToUTUN(ctx context.Context, fd int, ep *channel.Endpoint) {
-	hdr := [4]byte{0, 0, 0, unix.AF_INET}
+	out := make([]byte, 4+tunMTU+256)
+	out[0], out[1], out[2], out[3] = 0, 0, 0, unix.AF_INET
 	for {
 		pkt := ep.ReadContext(ctx)
 		if pkt == nil {
@@ -509,10 +523,13 @@ func (m *Manager) pumpStackToUTUN(ctx context.Context, fd int, ep *channel.Endpo
 		}
 		view := pkt.ToView()
 		data := view.AsSlice()
-		out := make([]byte, 4+len(data))
-		copy(out[:4], hdr[:])
-		copy(out[4:], data)
-		_, _ = unix.Write(fd, out)
+		need := 4 + len(data)
+		if need > len(out) {
+			out = make([]byte, need)
+			out[0], out[1], out[2], out[3] = 0, 0, 0, unix.AF_INET
+		}
+		copy(out[4:need], data)
+		_, _ = unix.Write(fd, out[:need])
 		view.Release()
 		pkt.DecRef()
 	}

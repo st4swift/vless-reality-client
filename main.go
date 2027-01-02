@@ -22,7 +22,7 @@ import (
 	"vless-reality-client/internal/macos"
 )
 
-const appVersion = "2.1.7"
+const appVersion = "2.2.7"
 
 func defaultStateDir() string {
 	if os.Geteuid() == 0 {

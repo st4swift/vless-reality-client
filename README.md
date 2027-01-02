@@ -1,6 +1,6 @@
 # vless-mac — VLESS + REALITY + Vision CLI Client for macOS
 
-**English** | [中文文档 (README.cn.md)](README.cn.md) | **Version:** `2.1.7`
+**English** | [中文文档 (README.cn.md)](README.cn.md) | **Version:** `2.2.7`
 
 A lightweight, pure-Go (`CGO_ENABLED=0`) command-line **VLESS + REALITY + XTLS-RPRX-Vision** client for macOS, modeled after the CLI ergonomics and macOS system integration of `shadowsocks-client` for macOS.
 
@@ -66,6 +66,7 @@ Requires Go installed on macOS (e.g. `brew install go`):
 ```bash
 cd /Users/st/Downloads/GWF/vless-reality-client
 make                 # Native macOS build -> bin/vless-mac
+make install         # Build and install -> ~/.local/bin/vless-mac
 # make build-arm64   # Apple Silicon (darwin/arm64) -> bin/vless-mac
 # make build-amd64   # Intel Mac (darwin/amd64)     -> bin/vless-mac-amd64
 ```
@@ -127,7 +128,7 @@ sudo ./bin/vless-mac start --tun --system-proxy --mode rule
 | `vless-mac launch <App> [--restart] [--new] [--system-proxy]` | Launch a macOS app with proxy env vars (and Chromium flags if applicable) |
 | `vless-mac test [url]` | Test end-to-end connectivity through local mixed proxy |
 | `vless-mac service <install\|uninstall>` | Install or remove user LaunchAgent (`~/Library/LaunchAgents`) |
-| `vless-mac --version` | Show client version (`2.1.7`) |
+| `vless-mac --version` | Show client version (`2.2.7`) |
 
 ### Common Flags (`run` / `start`)
 
